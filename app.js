@@ -21,7 +21,16 @@
       "Hi {name},\n\nYour Dawn Sogni order *{code}* has been cancelled. If you have any questions, just reply to this message."
   };
 
+  // "Win back": customers whose last order was a while ago
+  const DEFAULT_REMIND =
+    "Hi {name},\n\nIt's been {days} days since your last Dawn Sogni order. We've added new designs since then.\n\nTake a look: {shop}";
+  const SHOP_LINK = "https://jayseth34.github.io/DawnSogniWeb/";
+
   const DEFAULT_SETTINGS = {
+    remindTemplate: DEFAULT_REMIND,
+    remindDays: 30,
+    remindSkipDays: 14,
+    reminded: {},
     senderPhone: "9920279905",
     codePrefix: "DS-",
     nextSeq: 1,
@@ -106,6 +115,7 @@
   function normalizeSettings(saved) {
     const s = { ...DEFAULT_SETTINGS, ...saved };
     s.templates = { ...DEFAULT_TEMPLATES, ...(saved && saved.templates) };
+    s.reminded = { ...((saved && saved.reminded) || {}) };
     // Up to 1.1.0 there was a single "out for delivery" template.
     if (s.template) s.templates.out = s.template;
     delete s.template;
@@ -222,7 +232,8 @@
       active: orders.filter((o) => !isClosed(o)).length,
       delivered: orders.filter((o) => o.status === "delivered").length,
       dues: orders.filter((o) => o.status !== "cancelled" && balance(o) > 0).length,
-      all: orders.length
+      all: orders.length,
+      remind: dueCustomers().length
     };
     $$("#tabs .tab").forEach((t) => {
       const k = t.dataset.tab;
@@ -305,8 +316,108 @@
   function render() {
     renderStats();
     renderTabs();
-    renderList();
+    const remind = currentTab === "remind";
+    $("#remindPanel").hidden = !remind;
+    $("#orderList").hidden = remind;
+    $("#search").hidden = remind;
+    if (remind) renderRemind(); else renderList();
   }
+
+  // ---------- Win back: customers whose last order was N+ days ago ----------
+  const DAY = 86400000;
+  const custKey = (o) => waNumber(o.phone) || (o.customer || "").trim().toLowerCase();
+  const orderTime = (o) => (o.orderDate ? new Date(o.orderDate + "T00:00:00").getTime() : o.createdAt || 0);
+  function customers() {
+    const map = new Map();
+    orders.filter((o) => o.status !== "cancelled" && (o.customer || o.phone)).forEach((o) => {
+      const k = custKey(o); if (!k) return;
+      const c = map.get(k) || { key: k, name: o.customer, phone: o.phone, wa: waNumber(o.phone), count: 0, spent: 0, last: null, open: false };
+      c.count++; c.spent += total(o); if (!isClosed(o)) c.open = true;
+      if (!c.last || orderTime(o) > orderTime(c.last)) { c.last = o; c.name = o.customer || c.name; c.phone = o.phone || c.phone; c.wa = waNumber(c.phone) || c.wa; }
+      map.set(k, c);
+    });
+    const now = Date.now();
+    return [...map.values()].map((c) => ({ ...c, days: Math.floor((now - orderTime(c.last)) / DAY), sentAt: settings.reminded[c.key] || 0 }));
+  }
+  function dueCustomers() {
+    const minDays = Math.max(1, num(settings.remindDays) || 30), skip = settings.remindSkipDays > 0 ? settings.remindSkipDays * DAY : 0;
+    return customers()
+      .filter((c) => c.days >= minDays && !c.open && !(skip && c.sentAt && Date.now() - c.sentAt < skip))
+      .sort((a, b) => b.days - a.days);
+  }
+  function remindMessage(c) {
+    return (settings.remindTemplate || DEFAULT_REMIND)
+      .replaceAll("{name}", (c.name || "").split(" ")[0] || c.name || "there")
+      .replaceAll("{days}", String(c.days))
+      .replaceAll("{last_items}", itemsText(c.last) || "your last order")
+      .replaceAll("{last_date}", fmtDate(c.last.orderDate) || "")
+      .replaceAll("{orders}", String(c.count))
+      .replaceAll("{shop}", SHOP_LINK);
+  }
+  const ago = (t) => { const d = Math.floor((Date.now() - t) / DAY); return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+  let picked = null; // keys ticked for sending; null = everyone who is due
+  function renderRemind() {
+    const due = dueCustomers();
+    if (!picked) picked = new Set(due.filter((c) => c.wa).map((c) => c.key));
+    $("#remDays").value = settings.remindDays; $("#remSkipDays").value = settings.remindSkipDays;
+    $$("#remChips button").forEach((b) => b.classList.toggle("active", +b.dataset.d === +settings.remindDays));
+    if (document.activeElement !== $("#remText")) $("#remText").value = settings.remindTemplate;
+    const sel = due.filter((c) => c.wa && picked.has(c.key));
+    $("#remCount").textContent = due.length ? `${due.length} customer${due.length === 1 ? "" : "s"} · ${sel.length} selected` : "";
+    $("#remStart").disabled = !sel.length;
+    $("#remStart").textContent = sel.length ? `Send to ${sel.length} customer${sel.length === 1 ? "" : "s"}` : "Send";
+    $("#remList").innerHTML = due.length
+      ? due.map((c) => `
+        <div class="remRow${c.wa ? "" : " noNumber"}" data-key="${esc(c.key)}">
+          <label class="remPick"><input type="checkbox" ${c.wa && picked.has(c.key) ? "checked" : ""} ${c.wa ? "" : "disabled"} aria-label="Include ${esc(c.name)}"></label>
+          <div class="remInfo">
+            <div class="remName">${esc(c.name || c.phone)} <span class="remDays">${c.days} days</span></div>
+            <div class="remMeta">Last order ${esc(fmtDate(c.last.orderDate))}${itemsText(c.last) ? ` · ${esc(itemsText(c.last))}` : ""}</div>
+            <div class="remMeta">${c.count} order${c.count === 1 ? "" : "s"} · ${inr(c.spent)}${c.sentAt ? ` · <span class="sentBadge">✓ Messaged ${ago(c.sentAt)}</span>` : ""}${c.wa ? "" : " · no WhatsApp number"}</div>
+          </div>
+          <button type="button" class="btn small wa" data-act="send" ${c.wa ? "" : "disabled"}>Send</button>
+        </div>`).join("")
+      : `<div class="empty">${orders.length ? `No one to message: every customer ordered within the last ${settings.remindDays} days${settings.remindSkipDays ? `, or was messaged in the last ${settings.remindSkipDays} days` : ""}.` : "No orders yet."}</div>`;
+  }
+  // one tap per customer: WhatsApp opens with their message, then the bar offers the next one
+  let queue = [], qi = 0;
+  function sendTo(c) {
+    window.open(`https://wa.me/${c.wa}?text=${encodeURIComponent(remindMessage(c))}`, "_blank", "noopener");
+    settings.reminded[c.key] = Date.now(); persistSettings();
+  }
+  function showBar() {
+    const bar = $("#sendBar");
+    if (qi >= queue.length) { bar.hidden = true; if (queue.length) toast(`Done: ${queue.length} customer${queue.length === 1 ? "" : "s"} messaged`); queue = []; picked = null; render(); return; }
+    bar.hidden = false;
+    $("#sendProgress").textContent = `Sent ${qi} of ${queue.length}`;
+    $("#sendNextName").textContent = queue[qi].name || queue[qi].phone;
+  }
+  $("#remStart").addEventListener("click", () => {
+    queue = dueCustomers().filter((c) => c.wa && picked.has(c.key)); qi = 0;
+    if (!queue.length) return;
+    sendTo(queue[qi++]); showBar();
+  });
+  $("#sendNext").addEventListener("click", () => { if (qi < queue.length) { sendTo(queue[qi++]); showBar(); } });
+  $("#sendStop").addEventListener("click", () => { qi = queue.length; showBar(); });
+  $("#remList").addEventListener("change", (e) => {
+    const row = e.target.closest(".remRow"); if (!row || e.target.type !== "checkbox") return;
+    if (e.target.checked) picked.add(row.dataset.key); else picked.delete(row.dataset.key); renderRemind();
+  });
+  $("#remList").addEventListener("click", (e) => {
+    const b = e.target.closest('[data-act="send"]'); if (!b) return;
+    const c = dueCustomers().find((x) => x.key === b.closest(".remRow").dataset.key); if (!c) return;
+    sendTo(c); toast(`WhatsApp opened for ${c.name || c.phone}`); picked && picked.delete(c.key); render();
+  });
+  $("#remAll").addEventListener("click", () => {
+    const due = dueCustomers().filter((c) => c.wa);
+    picked = due.every((c) => picked.has(c.key)) ? new Set() : new Set(due.map((c) => c.key)); renderRemind();
+  });
+  const setDays = (v) => { settings.remindDays = Math.max(1, Math.round(num(v)) || 30); persistSettings(); picked = null; renderRemind(); renderTabs(); };
+  $("#remDays").addEventListener("change", (e) => setDays(e.target.value));
+  $("#remChips").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (b) setDays(b.dataset.d); });
+  $("#remSkipDays").addEventListener("change", (e) => { settings.remindSkipDays = Math.max(0, Math.round(num(e.target.value))); persistSettings(); picked = null; renderRemind(); renderTabs(); });
+  $("#remText").addEventListener("input", (e) => { settings.remindTemplate = e.target.value; persistSettings(); });
+  $("#remReset").addEventListener("click", () => { settings.remindTemplate = DEFAULT_REMIND; persistSettings(); $("#remText").value = DEFAULT_REMIND; });
 
   // ---------- Order dialog ----------
   const dialog = $("#orderDialog");

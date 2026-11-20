@@ -1,9 +1,8 @@
 {
-  "version": "1.2.0",
+  "version": "1.3.0",
   "notes": [
-    "WhatsApp messages now match the order status: confirmed, in production, ready, out for delivery, delivered or cancelled.",
-    "Changing a status asks if you want to WhatsApp the customer, with the message ready to check or edit.",
-    "Change status straight from the order card, and see which orders already got their WhatsApp.",
-    "Edit the message for each status in Settings."
+    "New Win back tab: see customers whose last order was 30, 60, 90 or more days ago, and WhatsApp them one after another with a personal message (their name, days since their last order, what they bought).",
+    "Customers you've already messaged are skipped for 14 days (you can change this), so nobody gets it twice.",
+    "Customers with an order still in progress are left out."
   ]
 }

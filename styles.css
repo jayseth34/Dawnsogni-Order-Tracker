@@ -631,3 +631,27 @@ input[type="date"] {
     font-size: 22px;
   }
 }
+
+/* ---------- Win back ---------- */
+.remind { display: flex; flex-direction: column; gap: 10px; }
+.remind[hidden] { display: none; }
+.remControls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px; border: 1px solid var(--line2); border-radius: 14px; }
+.remLine { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.remLine.small { width: 100%; color: var(--muted); font-size: 13px; }
+.numIn { width: 74px; text-align: center; padding: 8px 10px; }
+.remChips { display: flex; gap: 6px; }
+.chip { padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.chip.active { background: #fff; color: #000; border-color: #fff; }
+.remHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.remList { display: flex; flex-direction: column; border-top: 1px solid var(--line2); }
+.remRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--line2); }
+.remRow.noNumber { opacity: .5; }
+.remPick input { width: 18px; height: 18px; accent-color: #fff; }
+.remName { font-weight: 700; }
+.remDays { margin-left: 6px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.remMeta { color: var(--muted); font-size: 13px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; }
+.sentBadge { color: #fff; }
+.sendBar { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); padding: 10px 12px 10px 16px; border: 1px solid var(--line); border-radius: 999px; background: rgba(10,10,10,.92); backdrop-filter: blur(10px); box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 13px; color: var(--muted); }
+.sendBar[hidden] { display: none; }
+.sendBar #sendNext { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
+#sendProgress { white-space: nowrap; }
