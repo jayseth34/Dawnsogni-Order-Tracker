@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#000000" />
     <title>Dawn Sogni | Order Tracker</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css?v=1.3.0" />
+    <link rel="stylesheet" href="styles.css?v=1.4.0" />
   </head>
   <body>
     <header class="siteHeader">
@@ -39,6 +39,15 @@
           <button class="tab" data-tab="remind">Win back</button>
         </div>
         <input class="input search" id="search" type="search" placeholder="Search code, name, phone, item…" />
+      </section>
+
+      <!-- Payment due: remind everyone who still owes, one tap each -->
+      <section id="duesBar" class="duesBar" hidden>
+        <div>
+          <div id="duesSummary"></div>
+          <label class="hint">Skip anyone reminded in the last <input class="input numIn" id="duesSkip" type="number" min="0" inputmode="numeric"> days</label>
+        </div>
+        <button type="button" class="btn wa" id="duesStart">Send reminders</button>
       </section>
 
       <section id="orderList" class="orderList"></section>
@@ -182,13 +191,17 @@
           <span class="label">Order code prefix</span>
           <input class="input mono" name="codePrefix" />
         </label>
+        <label class="field">
+          <span class="label">UPI ID <span class="muted2">(shown in payment reminders)</span></span>
+          <input class="input" name="upiId" placeholder="yourname@okicici" />
+        </label>
         <div class="sectionHead">
-          <span class="label">WhatsApp message for each status</span>
+          <span class="label">WhatsApp messages</span>
           <button type="button" class="btn small" id="resetTemplateBtn">Reset to default</button>
         </div>
         <select class="input" name="templateStatus" aria-label="Status"></select>
         <textarea class="textarea tall" name="template" aria-label="Message"></textarea>
-        <span class="hint">Placeholders: {name} {code} {items} {total} {paid} {balance} {status}</span>
+        <span class="hint">Placeholders: {name} {code} {date} {due_date} {bill} {items_table} {items} {total} {paid} {balance} {status} {upi}<br />{bill} is the items table with totals and balance; {items_table} lists items and qty only. A line whose placeholder is empty (no delivery date, no UPI ID) is left out.</span>
         <p class="hint">
           WhatsApp opens with the message ready to send. It sends from whichever WhatsApp account is logged in on this
           device, so use this tracker on the phone/WhatsApp Web signed in as your business number.
@@ -218,13 +231,17 @@
       <div class="dialogBody">
         <div class="dialogHead">
           <div>
-            <div class="eyebrow">WhatsApp update</div>
+            <div class="eyebrow" id="notifyEyebrow">WhatsApp update</div>
             <h2 class="h2" id="notifyTitle">Send message?</h2>
           </div>
           <button type="button" class="iconBtn" data-close aria-label="Close">&times;</button>
         </div>
         <p class="hint" id="notifyTo"></p>
-        <textarea class="textarea tall" id="notifyText" aria-label="Message"></textarea>
+        <div class="waPreview" id="notifyPreview" aria-label="Preview"></div>
+        <details class="editMsg">
+          <summary>Edit message</summary>
+          <textarea class="textarea tall" id="notifyText" aria-label="Message"></textarea>
+        </details>
         <p class="hint">Opens WhatsApp with this message. It sends from the WhatsApp account logged in on this device.</p>
         <div class="dialogFoot">
           <button type="button" class="btn" data-close>Skip</button>
@@ -281,6 +298,6 @@
     </template>
 
     <!-- Releasing an update: bump ?v= on the styles.css and app.js tags, and "version" in version.json. -->
-    <script src="app.js?v=1.3.0"></script>
+    <script src="app.js?v=1.4.0"></script>
   </body>
 </html>

@@ -655,3 +655,18 @@ input[type="date"] {
 .sendBar[hidden] { display: none; }
 .sendBar #sendNext { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
 #sendProgress { white-space: nowrap; }
+
+/* Payment due: remind-all bar */
+.duesBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; padding: 14px 16px; border: 1px solid rgba(245, 197, 107, 0.3); border-radius: 16px; background: rgba(245, 197, 107, 0.06); }
+.duesBar[hidden] { display: none; }
+.duesBar #duesSummary { font-size: 14px; margin-bottom: 6px; }
+.duesBar #duesSummary b { color: var(--warn); }
+.btn.pay { border-color: rgba(245, 197, 107, 0.4); background: rgba(245, 197, 107, 0.1); }
+.btn.pay:hover:not(:disabled) { background: rgba(245, 197, 107, 0.2); }
+
+/* WhatsApp-style preview of the message */
+.waPreview { max-height: 46vh; overflow: auto; margin: 4px 0 10px; padding: 12px 14px; border-radius: 4px 14px 14px 14px; background: #1f2c34; color: #e9edef; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-wrap: break-word; }
+.waPreview .waMono { margin: 1.45em 0; padding: 0; background: none; font: 13px/1.35 ui-monospace, Menlo, Consolas, "Roboto Mono", monospace; white-space: pre; overflow-x: auto; }
+.editMsg summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.editMsg .textarea { font: 13px/1.4 ui-monospace, Menlo, Consolas, "Roboto Mono", monospace; }
+.duesBar .numIn { width: 56px; padding: 4px 6px; }

@@ -5,8 +5,31 @@
   const ORDERS_KEY = "ds-tracker:orders";
   const SETTINGS_KEY = "ds-tracker:settings";
 
-  // One WhatsApp message per order status.
+  // One WhatsApp message per order status, plus a payment reminder.
+  // {bill} = items table with totals, {items_table} = items table without prices (both monospace in WhatsApp).
+  // A line whose placeholder is empty (e.g. no delivery date, no UPI ID) is left out.
+  const HEAD = (title) => `*D A W N   S O G N I*\n_${title}_\n━━━━━━━━━━━━━━━━`;
+  const FOOT = "━━━━━━━━━━━━━━━━\n_Dawn Sogni · We don't blend._";
   const DEFAULT_TEMPLATES = {
+    pending:
+      `${HEAD("Order confirmed")}\n\nHi {name},\n\nThank you for choosing Dawn Sogni. Your order is confirmed and in our queue.\n\n*Order* · {code}\n*Date* · {date}\n*Delivery by* · {due_date}\n\n{bill}\n\nWe'll keep you posted at every step.\n\n${FOOT}`,
+    production:
+      `${HEAD("In production")}\n\nHi {name},\n\nYour order *{code}* is now being made. Every piece is printed and checked by hand.\n\n{items_table}\n\n*Delivery by* · {due_date}\n\nWe'll message you the moment it's ready.\n\n${FOOT}`,
+    ready:
+      `${HEAD("Ready")}\n\nHi {name},\n\nGood news: your order *{code}* is ready.\n\n{bill}\n\nWe'll share delivery details shortly.\n\n${FOOT}`,
+    out:
+      `${HEAD("Out for delivery")}\n\nHi {name},\n\nYour order *{code}* is on its way and will reach you soon.\n\n{bill}\n\n${FOOT}`,
+    delivered:
+      `${HEAD("Delivered")}\n\nHi {name},\n\nYour order *{code}* has been delivered. We hope you love it.\n\n{items_table}\n\nTag *@dawn.sogni* on Instagram when you wear it, we'd love to see.\n\n${FOOT}`,
+    cancelled:
+      `${HEAD("Order cancelled")}\n\nHi {name},\n\nYour order *{code}* has been cancelled.\n\n{items_table}\n\nIf you have any questions, just reply to this message.\n\n${FOOT}`,
+    payment:
+      `${HEAD("Payment reminder")}\n\nHi {name},\n\nA gentle reminder that *{balance}* is pending on your order *{code}*.\n\n{bill}\n\nUPI · *{upi}*\nPlease share a screenshot once paid. Thank you!\n\n${FOOT}`
+  };
+
+  // Defaults shipped up to 1.3.0. A saved template still equal to one of these was never edited,
+  // so it is moved to the new default; edited templates are kept as they are.
+  const OLD_TEMPLATES = {
     pending:
       "Hi {name}! 🖤\n\nThank you for ordering with Dawn Sogni. Your order *{code}* is confirmed.\n\nItems: {items}\nTotal: {total}\nPaid: {paid}\nBalance due: {balance}\n\nWe'll keep you posted at every step.",
     production:
@@ -23,6 +46,8 @@
 
   // "Win back": customers whose last order was a while ago
   const DEFAULT_REMIND =
+    `${HEAD("New drops")}\n\nHi {name},\n\nIt's been {days} days since your last order with us, and we've added new designs since then.\n\nTake a look · {shop}\n\nReply here to order anything you like.\n\n${FOOT}`;
+  const OLD_REMIND =
     "Hi {name},\n\nIt's been {days} days since your last Dawn Sogni order. We've added new designs since then.\n\nTake a look: {shop}";
   const SHOP_LINK = "https://jayseth34.github.io/DawnSogniWeb/";
 
@@ -32,6 +57,8 @@
     remindSkipDays: 14,
     reminded: {},
     senderPhone: "9920279905",
+    upiId: "",
+    payRemindSkipDays: 3,
     codePrefix: "DS-",
     nextSeq: 1,
     templates: DEFAULT_TEMPLATES
@@ -46,6 +73,8 @@
     { key: "cancelled", label: "Cancelled" }
   ];
   const statusLabel = (k) => (STATUSES.find((s) => s.key === k) || STATUSES[0]).label;
+  // Every editable message: one per status, plus the payment reminder.
+  const TEMPLATE_KINDS = [...STATUSES, { key: "payment", label: "Payment reminder" }];
   const isClosed = (o) => o.status === "delivered" || o.status === "cancelled";
 
   function load(key, fallback) {
@@ -115,6 +144,8 @@
   function normalizeSettings(saved) {
     const s = { ...DEFAULT_SETTINGS, ...saved };
     s.templates = { ...DEFAULT_TEMPLATES, ...(saved && saved.templates) };
+    for (const k in OLD_TEMPLATES) if (s.templates[k] === OLD_TEMPLATES[k]) s.templates[k] = DEFAULT_TEMPLATES[k];
+    if (s.remindTemplate === OLD_REMIND) s.remindTemplate = DEFAULT_REMIND;
     s.reminded = { ...((saved && saved.reminded) || {}) };
     // Up to 1.1.0 there was a single "out for delivery" template.
     if (s.template) s.templates.out = s.template;
@@ -162,6 +193,93 @@
       .filter((i) => i.name)
       .map((i) => `${i.name}${i.size ? ` (${i.size})` : ""}${num(i.qty) > 1 ? ` ×${num(i.qty)}` : ""}`)
       .join(", ");
+  }
+
+  // ---------- WhatsApp bill (monospace table) ----------
+  // WhatsApp shows text between ``` in a fixed-width font, so columns line up. 28 characters
+  // fits on small phones without wrapping. Plain digits only inside the table: ₹ is not in
+  // every phone's monospace font and would push the columns out of line.
+  const TW = 28;
+  const amt = (n) => Math.round(n).toLocaleString("en-IN");
+  const padR = (t, w) => (t.length >= w ? t.slice(0, w) : t + " ".repeat(w - t.length));
+  const padL = (t, w) => (t.length >= w ? t : " ".repeat(w - t.length) + t);
+  const lr = (left, right) => padR(left, TW - right.length - 1) + " " + right;
+  function wrap(text, w) {
+    const out = [];
+    let line = "";
+    for (let word of String(text).split(/\s+/).filter(Boolean)) {
+      while (word.length > w) {
+        if (line) { out.push(line); line = ""; }
+        out.push(word.slice(0, w));
+        word = word.slice(w);
+      }
+      if (!line) line = word;
+      else if (line.length + 1 + word.length <= w) line += " " + word;
+      else { out.push(line); line = word; }
+    }
+    if (line) out.push(line);
+    return out.length ? out : [""];
+  }
+  const itemLabel = (i) => `${i.name || "Item"}${i.size ? ` (${i.size})` : ""}`;
+  const billItems = (o) => (o.items || []).filter((i) => i.name || num(i.price));
+  const mono = (lines) => "```\n" + lines.join("\n") + "\n```";
+
+  // Items with qty and amount, then subtotal, shipping, discount, total, paid and balance.
+  function billTable(o) {
+    const NW = TW - 4 - 8; // item | qty (4) | amount (8)
+    const rule = "-".repeat(TW);
+    const lines = [padR("ITEM", NW) + padL("QTY", 4) + padL("INR", 8), rule];
+    const items = billItems(o);
+    if (!items.length) lines.push("No items added");
+    items.forEach((i) => {
+      const name = wrap(itemLabel(i), NW - 1);
+      const q = Math.max(1, num(i.qty));
+      lines.push(padR(name[0], NW) + padL(String(q), 4) + padL(amt(q * num(i.price)), 8));
+      name.slice(1).forEach((l) => lines.push(l));
+      if (q > 1) lines.push(`  @ ${amt(num(i.price))} each`);
+    });
+    lines.push(rule);
+    const sub = subtotal(o);
+    if (num(o.shipping) || num(o.discount)) {
+      lines.push(lr("Subtotal", amt(sub)));
+      if (num(o.shipping)) lines.push(lr("Shipping", amt(num(o.shipping))));
+      if (num(o.discount)) lines.push(lr("Discount", "-" + amt(num(o.discount))));
+      lines.push(rule);
+    }
+    lines.push(lr("TOTAL", amt(total(o))));
+    const p = paid(o);
+    const bal = balance(o);
+    if (p > 0) lines.push(lr("Paid", amt(p)));
+    if (o.status !== "cancelled") {
+      lines.push("=".repeat(TW));
+      lines.push(bal > 0 ? lr("BALANCE DUE", amt(bal)) : lr("BALANCE", "PAID IN FULL"));
+    }
+    return mono(lines);
+  }
+
+  // Items and qty only, for messages that don't talk about money.
+  function itemsTable(o) {
+    const NW = TW - 5;
+    const lines = [padR("ITEM", NW) + padL("QTY", 5), "-".repeat(TW)];
+    const items = billItems(o);
+    if (!items.length) lines.push("No items added");
+    items.forEach((i) => {
+      const name = wrap(itemLabel(i), NW - 1);
+      lines.push(padR(name[0], NW) + padL(String(Math.max(1, num(i.qty))), 5));
+      name.slice(1).forEach((l) => lines.push(l));
+    });
+    return mono(lines);
+  }
+
+  // Fill placeholders; drop any line whose placeholder came out empty.
+  function fill(template, values) {
+    return template
+      .split("\n")
+      .filter((line) => !Object.keys(values).some((k) => values[k] === "" && line.includes(`{${k}}`)))
+      .join("\n")
+      .replace(/\{(\w+)\}/g, (m, k) => (k in values ? values[k] : m))
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
   }
 
   // Indian numbers: accept 10 digits, 0-prefixed, or +91. Returns digits for wa.me or "".
@@ -257,6 +375,8 @@
     const late = !isClosed(o) && o.dueDate && o.dueDate < today() ? `<span class="badge late">Overdue</span>` : "";
     const canWa = !!waNumber(o.phone);
     const sent = o.notified && o.notified[o.status] ? `<span class="badge sent">✓ WhatsApp sent</span>` : "";
+    const owes = o.status !== "cancelled" && bal > 0;
+    const reminded = owes && o.payReminded ? `<span class="badge sent">✓ Reminded ${ago(o.payReminded)}</span>` : "";
     const meta = [
       itemsText(o) || "No items added",
       o.phone ? esc(o.phone) : "No WhatsApp number",
@@ -275,7 +395,7 @@
             <span class="code">${esc(o.code)}</span>
             <span class="customer">${esc(o.customer)}</span>
             <span class="badge s-${o.status}">${statusLabel(o.status)}</span>
-            ${pay}${late}${sent}
+            ${pay}${late}${sent}${reminded}
           </div>
           <div class="orderMeta">${meta}</div>
           ${o.notes ? `<div class="orderNotes">📝 ${esc(o.notes)}</div>` : ""}
@@ -293,6 +413,7 @@
           <button class="btn small wa" data-act="wa" ${canWa ? "" : "disabled"} title="${
             canWa ? `Send the '${statusLabel(o.status)}' message on WhatsApp` : "Add a WhatsApp number to enable"
           }">WhatsApp</button>
+          ${owes ? `<button class="btn small pay" data-act="pay" ${canWa ? "" : "disabled"} title="${canWa ? `Send a payment reminder for ${inr(bal)}` : "Add a WhatsApp number to enable"}">Remind ₹</button>` : ""}
           <button class="btn small" data-act="edit">Edit</button>
         </div>
       </article>`;
@@ -321,7 +442,36 @@
     $("#orderList").hidden = remind;
     $("#search").hidden = remind;
     if (remind) renderRemind(); else renderList();
+    renderDuesBar();
   }
+
+  // ---------- Payment reminders ----------
+  const owing = () => orders.filter((o) => o.status !== "cancelled" && balance(o) > 0);
+  // Who "Remind all" will message: has a number, and wasn't reminded in the last few days.
+  function payQueue() {
+    const skip = Math.max(0, num(settings.payRemindSkipDays)) * DAY;
+    return owing()
+      .filter((o) => waNumber(o.phone) && !(skip && o.payReminded && Date.now() - o.payReminded < skip))
+      .sort((a, b) => balance(b) - balance(a));
+  }
+  function renderDuesBar() {
+    const show = currentTab === "dues" && owing().length > 0;
+    $("#duesBar").hidden = !show;
+    if (!show) return;
+    const list = owing();
+    const q = payQueue();
+    $("#duesSummary").innerHTML = `<b>${inr(list.reduce((s, o) => s + balance(o), 0))}</b> pending across ${list.length} order${list.length === 1 ? "" : "s"}`;
+    $("#duesSkip").value = settings.payRemindSkipDays;
+    $("#duesStart").disabled = !q.length;
+    $("#duesStart").textContent = q.length ? `Send reminders (${q.length})` : "All reminded recently";
+  }
+  $("#duesStart").addEventListener("click", () => {
+    startQueue(payQueue().map((o) => ({
+      name: `${o.customer} · ${inr(balance(o))}`,
+      send: () => { openWa(o, buildMessage(o, "payment")); markSent(o, "payment"); }
+    })));
+  });
+  $("#duesSkip").addEventListener("change", (e) => { settings.payRemindSkipDays = Math.max(0, Math.round(num(e.target.value))); persistSettings(); renderDuesBar(); });
 
   // ---------- Win back: customers whose last order was N+ days ago ----------
   const DAY = 86400000;
@@ -380,6 +530,7 @@
       : `<div class="empty">${orders.length ? `No one to message: every customer ordered within the last ${settings.remindDays} days${settings.remindSkipDays ? `, or was messaged in the last ${settings.remindSkipDays} days` : ""}.` : "No orders yet."}</div>`;
   }
   // one tap per customer: WhatsApp opens with their message, then the bar offers the next one
+  // Shared by Win back and payment reminders. Each entry: { name, send }.
   let queue = [], qi = 0;
   function sendTo(c) {
     window.open(`https://wa.me/${c.wa}?text=${encodeURIComponent(remindMessage(c))}`, "_blank", "noopener");
@@ -387,18 +538,21 @@
   }
   function showBar() {
     const bar = $("#sendBar");
-    if (qi >= queue.length) { bar.hidden = true; if (queue.length) toast(`Done: ${queue.length} customer${queue.length === 1 ? "" : "s"} messaged`); queue = []; picked = null; render(); return; }
+    if (qi >= queue.length) { bar.hidden = true; if (qi) toast(`Done: ${qi} message${qi === 1 ? "" : "s"} sent`); queue = []; picked = null; render(); return; }
     bar.hidden = false;
     $("#sendProgress").textContent = `Sent ${qi} of ${queue.length}`;
-    $("#sendNextName").textContent = queue[qi].name || queue[qi].phone;
+    $("#sendNextName").textContent = queue[qi].name;
+  }
+  function startQueue(list) {
+    queue = list; qi = 0;
+    if (!queue.length) return;
+    queue[qi++].send(); showBar();
   }
   $("#remStart").addEventListener("click", () => {
-    queue = dueCustomers().filter((c) => c.wa && picked.has(c.key)); qi = 0;
-    if (!queue.length) return;
-    sendTo(queue[qi++]); showBar();
+    startQueue(dueCustomers().filter((c) => c.wa && picked.has(c.key)).map((c) => ({ name: c.name || c.phone, send: () => sendTo(c) })));
   });
-  $("#sendNext").addEventListener("click", () => { if (qi < queue.length) { sendTo(queue[qi++]); showBar(); } });
-  $("#sendStop").addEventListener("click", () => { qi = queue.length; showBar(); });
+  $("#sendNext").addEventListener("click", () => { if (qi < queue.length) { queue[qi++].send(); showBar(); } });
+  $("#sendStop").addEventListener("click", () => { queue = queue.slice(0, qi); showBar(); });
   $("#remList").addEventListener("change", (e) => {
     const row = e.target.closest(".remRow"); if (!row || e.target.type !== "checkbox") return;
     if (e.target.checked) picked.add(row.dataset.key); else picked.delete(row.dataset.key); renderRemind();
@@ -566,37 +720,67 @@
   $$("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
 
   // ---------- WhatsApp ----------
-  function buildMessage(o) {
+  function buildMessage(o, kind = o.status) {
     const bal = balance(o);
-    return (settings.templates[o.status] || DEFAULT_TEMPLATES[o.status] || "")
-      .replaceAll("{name}", o.customer.split(" ")[0] || o.customer)
-      .replaceAll("{code}", o.code)
-      .replaceAll("{items}", itemsText(o) || "-")
-      .replaceAll("{total}", inr(total(o)))
-      .replaceAll("{paid}", inr(paid(o)))
-      .replaceAll("{balance}", bal > 0 ? inr(bal) : "₹0 (fully paid)")
-      .replaceAll("{status}", statusLabel(o.status));
+    return fill(settings.templates[kind] || DEFAULT_TEMPLATES[kind] || "", {
+      name: o.customer.split(" ")[0] || o.customer,
+      code: o.code,
+      date: fmtDate(o.orderDate),
+      due_date: o.dueDate ? fmtDate(o.dueDate) : "",
+      items: itemsText(o) || "-",
+      items_table: itemsTable(o),
+      bill: billTable(o),
+      total: inr(total(o)),
+      paid: inr(paid(o)),
+      balance: bal > 0 ? inr(bal) : "₹0 (fully paid)",
+      status: statusLabel(o.status),
+      upi: (settings.upiId || "").trim()
+    });
+  }
+
+  // Shows the message roughly as WhatsApp will: *bold*, _italic_, ```monospace```.
+  function waPreview(text) {
+    return text
+      .split(/```/)
+      .map((part, i) => {
+        if (i % 2) return `<pre class="waMono">${esc(part.replace(/^\n|\n$/g, ""))}</pre>`;
+        return esc(part)
+          .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,!?)]|$)/gm, "$1<b>$2</b>")
+          .replace(/(^|[\s(])_([^_\n]+)_(?=[\s.,!?)]|$)/gm, "$1<i>$2</i>")
+          .replace(/^\n+|\n+$/g, "");
+      })
+      .join("");
   }
 
   // Preview the message for the order's current status; it can be tweaked before sending.
   const notifyDialog = $("#notifyDialog");
   let notifyOrder = null;
+  let notifyKind = null;
 
-  function openNotify(o) {
+  function openNotify(o, kind = o.status) {
     notifyOrder = o;
-    $("#notifyTitle").textContent = `Send "${statusLabel(o.status)}" message?`;
+    notifyKind = kind;
+    $("#notifyEyebrow").textContent = kind === "payment" ? "Payment reminder" : "WhatsApp update";
+    $("#notifyTitle").textContent = kind === "payment" ? `Remind about ${inr(balance(o))} due?` : `Send "${statusLabel(o.status)}" message?`;
     $("#notifyTo").textContent = `To ${o.customer} · ${o.phone}`;
-    $("#notifyText").value = buildMessage(o);
+    $("#notifyText").value = buildMessage(o, kind);
+    $("#notifyPreview").innerHTML = waPreview($("#notifyText").value);
     notifyDialog.showModal();
+  }
+  $("#notifyText").addEventListener("input", (e) => ($("#notifyPreview").innerHTML = waPreview(e.target.value)));
+
+  const openWa = (o, text) => window.open(`https://wa.me/${waNumber(o.phone)}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+  function markSent(o, kind) {
+    if (kind === "payment") o.payReminded = Date.now();
+    else o.notified = { ...o.notified, [kind]: Date.now() };
+    persistOrders();
   }
 
   $("#notifySendBtn").addEventListener("click", () => {
     const o = notifyOrder;
-    const n = o && waNumber(o.phone);
-    if (!n) return notifyDialog.close();
-    window.open(`https://wa.me/${n}?text=${encodeURIComponent($("#notifyText").value)}`, "_blank", "noopener");
-    o.notified = { ...o.notified, [o.status]: Date.now() };
-    persistOrders();
+    if (!o || !waNumber(o.phone)) return notifyDialog.close();
+    openWa(o, $("#notifyText").value);
+    markSent(o, notifyKind);
     notifyDialog.close();
     render();
   });
@@ -619,6 +803,7 @@
     const o = orders.find((x) => x.id === card.dataset.id);
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "wa") return openNotify(o);
+    if (act === "pay") return openNotify(o, "payment");
     if (act === "status") return;
     if (e.target.closest("button")?.disabled) return;
     openOrder(o);
@@ -647,6 +832,7 @@
   $("#settingsBtn").addEventListener("click", () => {
     sForm.senderPhone.value = settings.senderPhone;
     sForm.codePrefix.value = settings.codePrefix;
+    sForm.upiId.value = settings.upiId || "";
     draftTemplates = { ...settings.templates };
     sForm.templateStatus.value = "out";
     sForm.template.value = draftTemplates.out;
@@ -656,7 +842,7 @@
 
   // One textarea edits whichever status is picked; edits are kept until Save.
   let draftTemplates = {};
-  sForm.templateStatus.innerHTML = STATUSES.map((s) => `<option value="${s.key}">${s.label}</option>`).join("");
+  sForm.templateStatus.innerHTML = TEMPLATE_KINDS.map((s) => `<option value="${s.key}">${s.label}</option>`).join("");
   sForm.templateStatus.addEventListener("change", () => {
     sForm.template.value = draftTemplates[sForm.templateStatus.value];
   });
@@ -672,7 +858,8 @@
     e.preventDefault();
     settings.senderPhone = sForm.senderPhone.value.trim();
     settings.codePrefix = sForm.codePrefix.value.trim() || DEFAULT_SETTINGS.codePrefix;
-    for (const s of STATUSES) settings.templates[s.key] = (draftTemplates[s.key] || "").trim() || DEFAULT_TEMPLATES[s.key];
+    settings.upiId = sForm.upiId.value.trim();
+    for (const s of TEMPLATE_KINDS) settings.templates[s.key] = (draftTemplates[s.key] || "").trim() || DEFAULT_TEMPLATES[s.key];
     persistSettings();
     settingsDialog.close();
     toast("Settings saved");
